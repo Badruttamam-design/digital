@@ -64,3 +64,25 @@ export const fetchLocationName = async (latitude: number, longitude: number): Pr
         return `Lat: ${latitude.toFixed(2)}, Lon: ${longitude.toFixed(2)}`;
     }
 };
+
+export interface DayTimings {
+    day: number;
+    timings: PrayerTimings;
+}
+
+// Jadwal sebulan penuh (dipakai grafik pergeseran Subuh/Maghrib).
+export const fetchPrayerCalendar = async (year: number, month: number, latitude: number, longitude: number): Promise<DayTimings[]> => {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const url = `https://api.aladhan.com/v1/calendar/${year}/${month}?latitude=${latitude}&longitude=${longitude}&method=${CONFIG.API.METHOD}&timezone=${timezone}`;
+
+    const response = await fetch(url);
+    const data = await response.json();
+
+    if (data.code === 200 && Array.isArray(data.data)) {
+        return data.data.map((d: { timings: PrayerTimings; date: { gregorian: { day: string } } }) => ({
+            day: Number(d.date.gregorian.day),
+            timings: d.timings,
+        }));
+    }
+    throw new Error('Failed to fetch prayer calendar');
+};

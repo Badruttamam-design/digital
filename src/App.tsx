@@ -1,7 +1,16 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import AnalogClock from './components/AnalogClock';
 import RamadhanMode from './components/RamadhanMode';
 import Weather from './components/Weather';
+import WeatherBackdrop from './components/WeatherBackdrop';
+import SkyBodies from './components/SkyBodies';
+import MomentDoa, { pickMomentDoa } from './components/MomentDoa';
+import type { DoaKey } from './components/MomentDoa';
+import FestiveDecor, { FestiveBanner, festiveOf, DEMO_FESTIVE } from './components/FestiveDecor';
+import type { FestiveKey } from './components/FestiveDecor';
+import MonthTrend, { useMonthTimings } from './components/MonthTrend';
+import { useWeather } from './utils/useWeather';
+import type { WeatherData } from './utils/useWeather';
 import Calendar from './components/Calendar';
 import Notification from './components/Notification';
 import MoonPhase from './components/MoonPhase';
@@ -47,6 +56,29 @@ const App: React.FC = () => {
   const basePath = import.meta.env.BASE_URL;
 
   const asma = useAsmaRotation();
+  const liveWeather = useWeather(coords);
+  const monthDays = useMonthTimings(coords, now);
+
+  // Pratinjau efek tanpa menunggu momennya: ?demo=hujan,malam,fitri,berbuka
+  // (cuaca: cerah|berawan|kabut|gerimis|hujan|malam; hari besar: fitri|adha|maulid|hijriah;
+  //  doa: berbuka|hilal).
+  const demo = useMemo(
+    () => new Set((new URLSearchParams(window.location.search).get('demo') || '').split(',').map(s => s.trim()).filter(Boolean)),
+    []
+  );
+  const weather: WeatherData | null = useMemo(() => {
+    const kindDemo = (['cerah', 'berawan', 'kabut', 'gerimis', 'hujan'] as const).find(k => demo.has(k));
+    if (!kindDemo && !demo.has('malam')) return liveWeather;
+    const base: WeatherData = liveWeather ?? { kind: 'clear', desc: 'Cerah', temp: 28, isDay: true, uv: null, aqi: null };
+    const map = {
+      cerah: { kind: 'clear', desc: 'Cerah' },
+      berawan: { kind: 'partly', desc: 'Berawan' },
+      kabut: { kind: 'fog', desc: 'Kabut' },
+      gerimis: { kind: 'drizzle', desc: 'Gerimis' },
+      hujan: { kind: 'storm', desc: 'Hujan/Badai' },
+    } as const;
+    return { ...base, ...(kindDemo ? map[kindDemo] : {}), isDay: demo.has('malam') ? false : base.isDay };
+  }, [liveWeather, demo]);
   const { nextPrayer, isAdzanRunning, isDoaRunning, isTarhimRunning, runningText } = usePrayerLogic(prayerTimes);
 
   // Berubah nilainya saat tengah malam → dipakai sebagai pemicu refresh harian (display nyala 24 jam).
@@ -136,32 +168,36 @@ const App: React.FC = () => {
     && (nextPrayer.name !== 'Imsak' || isRamadhan);
   const neptu = neptuOf(now);
 
+  const doaDemo = (['berbuka', 'hilal'] as const).find(k => demo.has(k)) as DoaKey | undefined;
+  const momentDoa: DoaKey | null = doaDemo ?? pickMomentDoa({
+    isRamadhan,
+    maghrib: prayerTimes?.Maghrib,
+    nowSec,
+    weatherKind: weather?.kind,
+    hijriDay: hijriParts(now).day,
+  });
+
+  const festiveDemo = (['fitri', 'adha', 'maulid', 'hijriah'] as const).find(k => demo.has(k)) as FestiveKey | undefined;
+  const festive = festiveDemo ? DEMO_FESTIVE[festiveDemo] : festiveOf(now);
+
   const fastingProgress = Math.min(Math.max((fastingDay / totalFastingDays) * 100, 0), 100);
   const fastingPercent = Math.round(fastingProgress);
 
-  const maghribTimeRaw = prayerTimes?.Maghrib || '';
-  const maghribMatch = maghribTimeRaw.match(/(\d{1,2}):(\d{2})/);
-  let countdownToIftar = '--:--:--';
-  let iftarStatus = 'Menunggu data Maghrib';
-
-  if (maghribMatch) {
-    const maghribHour = Number(maghribMatch[1]);
-    const maghribMinute = Number(maghribMatch[2]);
-    const maghribToday = new Date(now);
-    maghribToday.setHours(maghribHour, maghribMinute, 0, 0);
-
-    const diffMs = maghribToday.getTime() - now.getTime();
-    if (diffMs > 0) {
-      const totalSeconds = Math.floor(diffMs / 1000);
-      const hours = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
-      const minutes = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
-      const seconds = (totalSeconds % 60).toString().padStart(2, '0');
-      countdownToIftar = `${hours}:${minutes}:${seconds}`;
-      iftarStatus = 'Menuju waktu berbuka puasa';
-    } else {
-      countdownToIftar = '00:00:00';
-      iftarStatus = 'Waktu berbuka puasa sudah masuk';
-    }
+  // Hitung mundur puasa sepanjang hari: sebelum Imsak → sahur berakhir,
+  // siang → berbuka, setelah Maghrib → Imsak esok. (Dulu setelah Maghrib
+  // hanya menampilkan 00:00:00 sampai tengah malam.)
+  let fastCountdown = '--:--:--';
+  let fastStatus = 'Menunggu jadwal';
+  if (prayerTimes?.Imsak && prayerTimes?.Maghrib) {
+    const imsak = toSeconds(prayerTimes.Imsak);
+    const maghrib = toSeconds(prayerTimes.Maghrib);
+    let target: number;
+    if (nowSec < imsak) { target = imsak; fastStatus = 'Menuju Imsak · sahur berakhir'; }
+    else if (nowSec < maghrib) { target = maghrib; fastStatus = 'Menuju waktu berbuka'; }
+    else { target = imsak + 24 * 3600; fastStatus = 'Menuju Imsak esok hari'; }
+    const left = target - nowSec;
+    fastCountdown = [Math.floor(left / 3600), Math.floor((left % 3600) / 60), left % 60]
+      .map(n => String(n).padStart(2, '0')).join(':');
   }
 
   return (
@@ -170,14 +206,19 @@ const App: React.FC = () => {
       <div className="bg-mesh"></div>
       <div className="bg-orb orb-1"></div>
       <div className="bg-orb orb-2"></div>
+      {coords && <SkyBodies lat={coords.lat} lon={coords.lon} now={now} weather={weather?.kind} />}
+      {weather && <WeatherBackdrop kind={weather.kind} isDay={weather.isDay} />}
+      {festive && <FestiveDecor festive={festive} />}
 
 
 
       {/* Dedicated Layout Grid Container */}
       <main className="app-zen-grid">
+        {festive && <FestiveBanner festive={festive} />}
         {/* Zone 1: Meta-Info & Controls (Left) */}
         <div className="zen-sidebar-left">
           <MetaCarousel>
+            {momentDoa && <MomentDoa doa={momentDoa} />}
             <div className="zen-meta-item">
               <span className="label">Lokasi</span>
               <span className="content">{location}</span>
@@ -186,7 +227,7 @@ const App: React.FC = () => {
               <div className="zen-meta-item">
                 <span className="label">Cuaca</span>
                 <div className="content">
-                  <Weather latitude={coords.lat} longitude={coords.lon} />
+                  <Weather data={weather} />
                 </div>
               </div>
             )}
@@ -208,18 +249,20 @@ const App: React.FC = () => {
               <span className="content puasa-content">
                 {isRamadhan ? (
                   <>
-                    <strong>Puasa ke-{fastingDay}</strong>
-                    <div className="puasa-percent">{fastingPercent}%</div>
-                    <em>Progress Ramadhan</em>
+                    {/* Ringkas: judul & persen sebaris, info Lebaran digabung ke baris progres. */}
+                    <div className="puasa-head">
+                      <strong>Puasa ke-{fastingDay}</strong>
+                      <span className="puasa-percent">{fastingPercent}%</span>
+                    </div>
                     <div className="puasa-progress-wrap" aria-label={`Progress puasa ${fastingDay} dari ${totalFastingDays} hari`}>
                       <div className="puasa-progress-bar">
                         <span style={{ width: `${fastingProgress}%` }} />
                       </div>
-                      <small>{fastingDay}/{totalFastingDays} hari</small>
+                      <small>{fastingDay}/{totalFastingDays} hari · Lebaran {daysToEid} hari lagi</small>
                     </div>
                     <div className="iftar-countdown" aria-live="polite">
-                      <span>{iftarStatus}</span>
-                      <strong>{countdownToIftar}</strong>
+                      <span>{fastStatus}</span>
+                      <strong>{fastCountdown}</strong>
                     </div>
                   </>
                 ) : (
@@ -227,18 +270,14 @@ const App: React.FC = () => {
                 )}
               </span>
             </div>
-            {isRamadhan && (
-              <div className="zen-meta-item">
-                <span className="label">Lebaran</span>
-                <span className="content">Kurang {daysToEid} Hari Lagi</span>
-              </div>
-            )}
             {(isAdzanRunning || isTarhimRunning) && runningText && (
               <div className="zen-meta-item">
                 <span className="label" style={{ color: 'var(--accent)' }}>Info</span>
                 <span className="content running-text-sidebar">{runningText}</span>
               </div>
             )}
+            {/* Grafik di carousel HP; di layar lebar tampil di sidebar kanan (lihat bawah). */}
+            <MonthTrend days={monthDays} now={now} className="trend-in-carousel" />
             {/* Kartu kalender: hanya tampil di HP/portrait (di layar lebar ada tombol dock). */}
             <button
               type="button"
@@ -374,6 +413,8 @@ const App: React.FC = () => {
               );
             });
           })()}
+          {/* Di bawah jadwal sholat — layar lebar/TV saja. */}
+          <MonthTrend days={monthDays} now={now} className="trend-in-sidebar" />
         </aside>
       </main>
 
@@ -397,7 +438,7 @@ const App: React.FC = () => {
       </div>
 
       <Calendar />
-      <RamadhanMode isActive={isRamadhan} prayerTimes={prayerTimes} coords={coords} />
+      <RamadhanMode isActive={isRamadhan} coords={coords} />
 
       <footer className="zen-footer">
         <p>بدر التمام 💞 عملية الصالحة</p>

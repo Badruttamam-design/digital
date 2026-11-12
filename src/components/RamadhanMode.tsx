@@ -1,5 +1,5 @@
-﻿import React, { useEffect, useState } from 'react';
-import { toSeconds, hijriParts } from '../utils/converter';
+﻿import React, { useState } from 'react';
+import { hijriParts } from '../utils/converter';
 import { CONFIG } from '../constants';
 
 // Tanggal hari ini format "DD-MM-YYYY" (untuk cocokkan baris tanggal aktif).
@@ -10,73 +10,13 @@ const todayDDMMYYYY = () => {
 
 interface RamadhanModeProps {
     isActive: boolean;
-    prayerTimes: any;
     coords: { lat: number; lon: number } | null;
 }
 
-const RamadhanMode: React.FC<RamadhanModeProps> = ({ isActive, prayerTimes, coords }) => {
-    const [countdown, setCountdown] = useState<{ label: string; time: string; subtext: string } | null>(null);
+const RamadhanMode: React.FC<RamadhanModeProps> = ({ isActive, coords }) => {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [imsakiyahData, setImsakiyahData] = useState<any[]>([]);
 
-    useEffect(() => {
-        if (!isActive) return;
-
-        const updateRamadhanData = () => {
-            try {
-                // Apply -1 day offset to the Hijri date
-                // const hijriDate = moment().subtract(1, 'days') as any;
-                // const day = hijriDate.iDate();
-                // const day = hijriDate.iDate();
-                // setDayNumber(day);
-
-                if (prayerTimes && prayerTimes.Imsak && prayerTimes.Maghrib) {
-                    const now = new Date();
-                    const currentTimeInSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-                    const imsakSeconds = toSeconds(prayerTimes.Imsak);
-                    const maghribSeconds = toSeconds(prayerTimes.Maghrib);
-
-                    let targetTime, label, subtext;
-
-                    if (currentTimeInSeconds < imsakSeconds) {
-                        targetTime = imsakSeconds;
-                        label = 'Sahur Berakhir';
-                        subtext = 'Segera berhenti makan';
-                    } else if (currentTimeInSeconds >= imsakSeconds && currentTimeInSeconds < maghribSeconds) {
-                        targetTime = maghribSeconds;
-                        label = 'Buka Puasa';
-                        subtext = 'Menuju Maghrib';
-                    } else {
-                        targetTime = imsakSeconds + (24 * 3600);
-                        label = 'Sahur Esok';
-                        subtext = 'Persiapan besok';
-                    }
-
-                    let secondsRemaining = targetTime - currentTimeInSeconds;
-                    if (secondsRemaining < 0) secondsRemaining += 24 * 3600;
-
-                    if (secondsRemaining <= 7200 && secondsRemaining > 0) {
-                        const hours = Math.floor(secondsRemaining / 3600);
-                        const minutes = Math.floor((secondsRemaining % 3600) / 60);
-                        const seconds = secondsRemaining % 60;
-                        setCountdown({
-                            label,
-                            time: String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0'),
-                            subtext
-                        });
-                    } else {
-                        setCountdown(null);
-                    }
-                }
-            } catch (err) {
-                console.error("RamadhanData Error:", err);
-            }
-        };
-
-        updateRamadhanData();
-        const interval = setInterval(updateRamadhanData, 1000);
-        return () => clearInterval(interval);
-    }, [isActive, prayerTimes]);
 
     const fetchImsakiyah = async () => {
         if (!coords) return;
@@ -113,16 +53,6 @@ const RamadhanMode: React.FC<RamadhanModeProps> = ({ isActive, prayerTimes, coor
     return (
         <>
             <button id="imsakiyah-toggle" style={{ display: 'none' }} onClick={handleToggleModal} />
-
-            <div id="ramadhan-countdown" className={!countdown ? 'hidden' : ''}>
-                {countdown && (
-                    <>
-                        <div className="countdown-label">{countdown.label}</div>
-                        <div className="countdown-time">{countdown.time}</div>
-                        <div className="countdown-subtext">{countdown.subtext}</div>
-                    </>
-                )}
-            </div>
 
 
             <div id="imsakiyah-modal" className={`imsakiyah-modal ${!isModalOpen ? 'hidden' : ''}`}>
