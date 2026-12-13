@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { WeatherKind } from '../components/WeatherIcon';
+import { runUntilSuccess } from './retry';
+
+const REFRESH_MS = 30 * 60 * 1000;
 
 export interface WeatherData {
     kind: WeatherKind;
@@ -28,6 +31,9 @@ export const useWeather = (coords: { lat: number; lon: number } | null): Weather
     useEffect(() => {
         if (!coords) return;
         const { lat, lon } = coords;
+        let alive = true;
+        let lastSuccess = 0;
+        let cancel = () => {};
 
         const fetchWeather = async () => {
             const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,uv_index,is_day`;
@@ -39,6 +45,7 @@ export const useWeather = (coords: { lat: number; lon: number } | null): Weather
                 fetch(airUrl).then(r => r.json()),
             ]);
 
+            if (!alive) return;
             if (weatherRes.status === 'rejected') console.error("Gagal mengambil data cuaca:", weatherRes.reason);
             if (airRes.status === 'rejected') console.error("Gagal mengambil kualitas udara:", airRes.reason);
 
@@ -57,11 +64,29 @@ export const useWeather = (coords: { lat: number; lon: number } | null): Weather
                     : { kind: prev!.kind, desc: prev!.desc, temp: prev!.temp, isDay: prev!.isDay, uv: prev!.uv };
                 return { ...base, aqi: typeof aqiValue === 'number' ? aqiValue : prev?.aqi ?? null };
             });
+
+            // Yang berhasil sudah tampil; lempar error supaya sisanya dicoba lagi.
+            if (!current || typeof aqiValue !== 'number') throw new Error('Data cuaca belum lengkap');
         };
 
-        fetchWeather();
-        const interval = setInterval(fetchWeather, 1800000); // 30 mins
-        return () => clearInterval(interval);
+        const refresh = () => {
+            cancel();
+            cancel = runUntilSuccess(fetchWeather, () => { lastSuccess = Date.now(); });
+        };
+        // Timer browser dibekukan saat HP terkunci → cek lagi ketika layar dibuka.
+        const onVisible = () => {
+            if (document.visibilityState === 'visible' && Date.now() - lastSuccess >= REFRESH_MS) refresh();
+        };
+
+        refresh();
+        const interval = setInterval(refresh, REFRESH_MS);
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            alive = false;
+            cancel();
+            clearInterval(interval);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, [coords?.lat, coords?.lon]);
 
     return data;

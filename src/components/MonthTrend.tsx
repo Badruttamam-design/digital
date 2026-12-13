@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchPrayerCalendar } from '../services/prayerService';
 import type { DayTimings } from '../services/prayerService';
 import { MONTH_NAMES } from '../constants';
+import { runUntilSuccess } from '../utils/retry';
 
 // "03:41 (WIB)" → menit sejak tengah malam. toSeconds() tidak bisa dipakai:
 // akhiran " (WIB)" membuat menitnya NaN.
@@ -90,12 +91,12 @@ export const useMonthTimings = (coords: { lat: number; lon: number } | null, now
 
     useEffect(() => {
         if (!coords) return;
-        let alive = true;
         setDays(null);
-        fetchPrayerCalendar(year, month, coords.lat, coords.lon)
-            .then(d => { if (alive) setDays(d); })
-            .catch(err => console.error('Gagal mengambil jadwal sebulan:', err));
-        return () => { alive = false; };
+        return runUntilSuccess(
+            () => fetchPrayerCalendar(year, month, coords.lat, coords.lon),
+            setDays,
+            err => console.error('Gagal mengambil jadwal sebulan:', err)
+        );
     }, [year, month, coords?.lat, coords?.lon]);
 
     return days;

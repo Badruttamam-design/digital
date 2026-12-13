@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import AnalogClock from './components/AnalogClock';
 import RamadhanMode from './components/RamadhanMode';
 import Weather from './components/Weather';
@@ -21,7 +21,10 @@ import SkyLegend from './components/SkyLegend';
 import NextPrayerFocus, { APPROACH_WINDOW_SEC } from './components/NextPrayerFocus';
 import MetaCarousel from './components/MetaCarousel';
 import { useAsmaRotation } from './utils/useAsmaRotation';
-import { fetchLocationName, fetchPrayerTimes } from './services/prayerService';
+import { useLiveLocation } from './utils/useLiveLocation';
+import { useAutoUpdate } from './utils/useAutoUpdate';
+import { runUntilSuccess } from './utils/retry';
+import { fetchPrayerTimesForDate } from './services/prayerService';
 import type { PrayerTimings } from './services/prayerService';
 import { usePrayerLogic } from './utils/usePrayerLogic';
 import { hijriParts, hijriDaysInMonth, daysUntilRamadhan, toSeconds, formatHijriDate, pasaranOf, neptuOf } from './utils/converter';
@@ -39,8 +42,7 @@ const formatCountdown = (totalSec: number): string => {
 };
 
 const App: React.FC = () => {
-  const [location, setLocation] = useState<string>('Mendeteksi Lokasi...');
-  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const { coords, location } = useLiveLocation();
   const [prayerTimes, setPrayerTimes] = useState<PrayerTimings | null>(null);
   const [isRamadhan, setIsRamadhan] = useState(false);
   const [daysToEid, setDaysToEid] = useState(0);
@@ -49,10 +51,6 @@ const App: React.FC = () => {
   const [daysToRamadhan, setDaysToRamadhan] = useState(0);
   const [locationVisible, setLocationVisible] = useState(false);
   const [now, setNow] = useState<Date>(new Date());
-  // Koordinat terakhir disimpan di ref. Dulu ini state sekaligus dependency effect
-  // geolokasi, jadi menyetelnya memicu effect itu lagi → GPS dibaca dua kali dan
-  // jadwal sholat ikut diambil dua kali saat boot.
-  const prevCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
   const basePath = import.meta.env.BASE_URL;
 
   const asma = useAsmaRotation();
@@ -81,6 +79,13 @@ const App: React.FC = () => {
   }, [liveWeather, demo]);
   const { nextPrayer, isAdzanRunning, isDoaRunning, isTarhimRunning, runningText } = usePrayerLogic(prayerTimes);
 
+  // Muat ulang ke versi baru hanya saat tenang. 10 menit sebelum waktu sholat
+  // ikut dihindari supaya tarhim & adzan tidak terlewat oleh proses muat ulang.
+  useAutoUpdate(
+    isAdzanRunning || isDoaRunning || isTarhimRunning
+    || (!!nextPrayer && nextPrayer.secondsUntil <= APPROACH_WINDOW_SEC)
+  );
+
   // Berubah nilainya saat tengah malam → dipakai sebagai pemicu refresh harian (display nyala 24 jam).
   const dayKey = now.toDateString();
 
@@ -101,40 +106,20 @@ const App: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
+  // Muncul sebentar tiap kali lokasi terdeteksi atau berpindah.
   useEffect(() => {
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          const { latitude, longitude } = position.coords;
-          setCoords({ lat: latitude, lon: longitude });
+    if (coords) setLocationVisible(true);
+  }, [coords]);
 
-          // Check if location changed significantly
-          const prev = prevCoordsRef.current;
-          if (!prev || Math.abs(prev.lat - latitude) > 0.01 || Math.abs(prev.lon - longitude) > 0.01) {
-            prevCoordsRef.current = { lat: latitude, lon: longitude };
-            setLocationVisible(true);
-
-            const locName = await fetchLocationName(latitude, longitude);
-            setLocation(locName);
-          }
-        } catch (err) {
-          console.error("App: Error in data fetching:", err);
-          setLocation("Gagal mengambil data");
-        }
-      },
-      (error) => {
-        console.error("App: Geolocation error:", error);
-        setLocation("Lokasi tidak dapat diakses");
-      }
-    );
-  }, []);
-
-  // Ambil/refresh jadwal sholat saat koordinat siap atau hari berganti (agar tidak basi lewat tengah malam).
+  // Ambil/refresh jadwal sholat saat koordinat siap/berpindah atau hari berganti
+  // (agar tidak basi lewat tengah malam). Dicoba terus sampai berhasil.
   useEffect(() => {
     if (!coords) return;
-    fetchPrayerTimes(coords.lat, coords.lon)
-      .then(setPrayerTimes)
-      .catch(err => console.error("App: Gagal refresh jadwal sholat:", err));
+    return runUntilSuccess(
+      () => fetchPrayerTimesForDate(new Date(), coords.lat, coords.lon),
+      setPrayerTimes,
+      err => console.error("App: Gagal refresh jadwal sholat:", err)
+    );
   }, [dayKey, coords]);
 
   const handleHideLocationNotification = useCallback(() => {
