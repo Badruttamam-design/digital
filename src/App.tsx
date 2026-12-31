@@ -8,6 +8,7 @@ import MomentDoa, { pickMomentDoa } from './components/MomentDoa';
 import type { DoaKey } from './components/MomentDoa';
 import FestiveDecor, { FestiveBanner, festiveOf, DEMO_FESTIVE } from './components/FestiveDecor';
 import type { FestiveKey } from './components/FestiveDecor';
+import { NewYearBanner, NewYearOverlay, isNewYearMoment, useNewYearClock } from './components/NewYear';
 import MonthTrend, { useMonthTimings } from './components/MonthTrend';
 import { useWeather } from './utils/useWeather';
 import type { WeatherData } from './utils/useWeather';
@@ -58,7 +59,7 @@ const App: React.FC = () => {
   const monthDays = useMonthTimings(coords, now);
 
   // Pratinjau efek tanpa menunggu momennya: ?demo=hujan,malam,fitri,berbuka
-  // (cuaca: cerah|berawan|kabut|gerimis|hujan|malam; hari besar: fitri|adha|maulid|hijriah;
+  // (cuaca: cerah|berawan|kabut|gerimis|hujan|malam; hari besar: fitri|adha|maulid|hijriah|tahunbaru;
   //  doa: berbuka|hilal).
   const demo = useMemo(
     () => new Set((new URLSearchParams(window.location.search).get('demo') || '').split(',').map(s => s.trim()).filter(Boolean)),
@@ -77,14 +78,16 @@ const App: React.FC = () => {
     } as const;
     return { ...base, ...(kindDemo ? map[kindDemo] : {}), isDay: demo.has('malam') ? false : base.isDay };
   }, [liveWeather, demo]);
-  const { nextPrayer, isAdzanRunning, isDoaRunning, isTarhimRunning, runningText } = usePrayerLogic(prayerTimes);
+  const { nextPrayer, isAdzanRunning, isImsakRunning, isDoaRunning, isTarhimRunning, runningText } = usePrayerLogic(prayerTimes, isRamadhan);
 
   // Muat ulang ke versi baru hanya saat tenang. 10 menit sebelum waktu sholat
   // ikut dihindari supaya tarhim & adzan tidak terlewat oleh proses muat ulang.
   useAutoUpdate(
     isAdzanRunning || isDoaRunning || isTarhimRunning
     || (!!nextPrayer && nextPrayer.secondsUntil <= APPROACH_WINDOW_SEC)
+    || isNewYearMoment(now)
   );
+  const newYearNow = useNewYearClock(now, demo.has('tahunbaru'));
 
   // Berubah nilainya saat tengah malam → dipakai sebagai pemicu refresh harian (display nyala 24 jam).
   const dayKey = now.toDateString();
@@ -199,7 +202,8 @@ const App: React.FC = () => {
 
       {/* Dedicated Layout Grid Container */}
       <main className="app-zen-grid">
-        {festive && <FestiveBanner festive={festive} />}
+        {/* Hari besar Hijriah didahulukan bila jatuh di 1 Januari. */}
+        {festive ? <FestiveBanner festive={festive} /> : <NewYearBanner now={newYearNow} />}
         {/* Zone 1: Meta-Info & Controls (Left) */}
         <div className="zen-sidebar-left">
           <MetaCarousel>
@@ -404,8 +408,11 @@ const App: React.FC = () => {
       </main>
 
       {/* Overlays & Global Elements (Fixed/Absolute) */}
+      <NewYearOverlay now={newYearNow} suppressed={isAdzanRunning || isTarhimRunning || isDoaRunning} />
+
       <AdzanOverlay
         isAdzan={isAdzanRunning}
+        isImsak={isImsakRunning}
         isDoa={isDoaRunning}
         text={runningText}
         clock={`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`}
@@ -414,7 +421,7 @@ const App: React.FC = () => {
       {nextPrayer && (
         <FinalCountdown
           secondsLeft={nextPrayer.secondsUntil}
-          suppressed={isAdzanRunning}
+          suppressed={isAdzanRunning || (nextPrayer.name === 'Imsak' && !isRamadhan)}
         />
       )}
 

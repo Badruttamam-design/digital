@@ -17,22 +17,16 @@ export default defineConfig({
         theme_color: '#0a0f1e',
         background_color: '#0a0f1e',
         display: 'standalone',
-        orientation: 'portrait',
-        scope: '/',
-        start_url: '/',
+        orientation: 'any', // TV mendatar, HP tegak
+        // Harus di dalam `base`; '/' adalah akar domain github.io (404).
+        scope: '/digital/',
+        start_url: '/digital/',
         icons: [
-          {
-            src: '/icons/icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any'
-          },
-          {
-            src: '/icons/icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'maskable'
-          }
+          // Tanpa garis miring di depan → relatif terhadap manifest (/digital/).
+          { src: 'icons/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ],
         categories: ['utilities', 'lifestyle'],
         lang: 'id'

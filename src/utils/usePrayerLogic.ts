@@ -31,9 +31,10 @@ const TARHIM_PRAYERS = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 // sehingga tarhim tetap mulai ~5:02 sebelum adzan meski durasi asli belum terbaca.
 const TARHIM_FALLBACK_SECONDS = 302;
 
-export const usePrayerLogic = (prayerTimes: PrayerTimings | null) => {
+export const usePrayerLogic = (prayerTimes: PrayerTimings | null, isRamadhan: boolean) => {
     const [nextPrayer, setNextPrayer] = useState<{ name: string; time: string; secondsUntil: number; totalSeconds: number } | null>(null);
     const [isAdzanRunning, setIsAdzanRunning] = useState(false);
+    const [isImsakRunning, setIsImsakRunning] = useState(false);
     const [isDoaRunning, setIsDoaRunning] = useState(false);
     const [isTarhimRunning, setIsTarhimRunning] = useState(false);
     const [runningText, setRunningText] = useState<string | null>(null);
@@ -61,8 +62,10 @@ export const usePrayerLogic = (prayerTimes: PrayerTimings | null) => {
 
         if (prayerName === 'Imsak') {
             setRunningText('Sekarang Sudah Masuk Waktu Imsak, Segera Bersiap Untuk Puasa!');
+            setIsImsakRunning(true);
             setTimeout(() => {
                 setAdzanRunning(false);
+                setIsImsakRunning(false);
                 setRunningText(null);
             }, 60000);
         } else {
@@ -227,7 +230,8 @@ export const usePrayerLogic = (prayerTimes: PrayerTimings | null) => {
                 }
             }
 
-            if (currentKey) {
+            // Peringatan Imsak hanya relevan saat Ramadhan.
+            if (currentKey && (currentKey !== 'Imsak' || isRamadhan)) {
                 stopTarhim();
                 playAzan(currentKey);
             }
@@ -242,7 +246,7 @@ export const usePrayerLogic = (prayerTimes: PrayerTimings | null) => {
         // doaLastPlayedDateRef sudah terisi, jadi doa tak pernah diputar lagi.
         // Penghentian audio ditangani effect pelepasan terpisah di bawah.
         return () => clearInterval(interval);
-    }, [prayerTimes, playAzan, playDoaForFiveMinutes, playTarhim, stopTarhim]);
+    }, [prayerTimes, isRamadhan, playAzan, playDoaForFiveMinutes, playTarhim, stopTarhim]);
 
     // Hanya berjalan saat komponen dilepas: satu-satunya tempat audio doa dihentikan.
     useEffect(() => () => {
@@ -257,5 +261,5 @@ export const usePrayerLogic = (prayerTimes: PrayerTimings | null) => {
         }
     }, []);
 
-    return { nextPrayer, isAdzanRunning, isDoaRunning, isTarhimRunning, runningText };
+    return { nextPrayer, isAdzanRunning, isImsakRunning, isDoaRunning, isTarhimRunning, runningText };
 };
